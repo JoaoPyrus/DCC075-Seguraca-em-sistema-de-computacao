@@ -15,12 +15,14 @@ Atividades práticas da disciplina DCC075 (UFJF). Cada pasta tem o seu próprio 
 | [`hash`](hash/) | SHA-256 passo a passo, algoritmos de hash atuais e hash simples com XOR | Java |
 | [`RBAC`](RBAC/) | Controle de acesso baseado em papéis em um sistema acadêmico | Java |
 | [`oAuth2`](oAuth2/) | Login com Google usando OAuth 2.0 | JavaScript (Express) |
+| [`ddos`](ddos/) | Prática controlada de DoS/Slowloris com Apache, capturas `.pcap`, relatório e painel | Linux, Python |
 
 ## Requisitos gerais
 - Java JDK 25 ou superior (o `feistel` usa `void main()`; os outros rodam em versões mais antigas).
 - Python 3.9 ou superior (`AES`).
 - OpenSSL e ImageMagick (`Blocos`).
 - Bun ou Node.js (`oAuth2`).
+- Linux e Python 3 (`ddos`); a execução documentada usa Docker para isolar a vítima.
 
 ## Como executar
 Os exercícios em Java seguem o mesmo padrão. Dentro da pasta do exercício:
