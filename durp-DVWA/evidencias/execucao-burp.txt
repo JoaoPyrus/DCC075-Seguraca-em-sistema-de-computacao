@@ -1,0 +1,26 @@
+DCC075 — Burp Suite + DVWA (laboratório local)
+Alvo permitido : http://127.0.0.1:18081
+Proxy Burp     : http://127.0.0.1:8080
+Escopo          : loopback; tráfego enviado pelo listener HTTP local do Burp
+
+[OK] Login admin e nível de segurança Low confirmados via Burp.
+
+$ GET /vulnerabilities/xss_r/
+  objetivo: reflexão do payload HTML
+  HTTP 200
+  indicador: PRESENTE — <img src=x onerror=alert(1)>
+  resultado: SUCESSO
+
+$ GET /vulnerabilities/sqli/
+  objetivo: retorno de registros SQL
+  HTTP 200
+  indicador: PRESENTE — First name:
+  resultado: SUCESSO
+
+$ POST /vulnerabilities/exec/
+  objetivo: saída de whoami no servidor
+  HTTP 200
+  indicador: PRESENTE — www-data
+  resultado: SUCESSO
+
+Concluído: todas as respostas chegaram pelo proxy local e exibiram os indicadores esperados.
