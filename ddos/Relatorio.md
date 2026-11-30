@@ -1,7 +1,6 @@
 # Relatório — Prática de DoS e DDoS
 
 **Disciplina:** DCC075 — Segurança em Sistemas de Computação 
-**Data:** 29/11/2026
 
 ## 1. Objetivo
 
