@@ -1,0 +1,33 @@
+{
+  "realm": "lab",
+  "enabled": true,
+  "sslRequired": "none",
+  "roles": { "realm": [
+    { "name": "paciente" }, { "name": "medico" }, { "name": "enfermeiro" },
+    { "name": "recepcionista" }, { "name": "admin" }
+  ] },
+  "clients": [
+    {
+      "clientId": "oauth-lab", "enabled": true, "protocol": "openid-connect",
+      "publicClient": false, "secret": "03957159379049e62e09f9119a1c9bdb",
+      "standardFlowEnabled": true, "directAccessGrantsEnabled": false,
+      "redirectUris": [ "http://localhost:3000/callback" ],
+      "webOrigins": [ "http://localhost:3000" ],
+      "attributes": { "pkce.code.challenge.method": "S256" }
+    }
+  ],
+  "users": [
+    { "username": "ana", "enabled": true, "email": "ana@lab.test", "firstName": "Ana", "lastName": "Paciente", "emailVerified": true,
+      "credentials": [ { "type": "password", "value": "ana123", "temporary": false } ], "realmRoles": [ "paciente" ] },
+    { "username": "bruno", "enabled": true, "email": "bruno@lab.test", "firstName": "Bruno", "lastName": "Paciente", "emailVerified": true,
+      "credentials": [ { "type": "password", "value": "bruno123", "temporary": false } ], "realmRoles": [ "paciente" ] },
+    { "username": "marta", "enabled": true, "email": "marta@lab.test", "firstName": "Marta", "lastName": "Medica", "emailVerified": true,
+      "credentials": [ { "type": "password", "value": "marta123", "temporary": false } ], "realmRoles": [ "medico" ] },
+    { "username": "joao", "enabled": true, "email": "joao@lab.test", "firstName": "Joao", "lastName": "Enfermeiro", "emailVerified": true,
+      "credentials": [ { "type": "password", "value": "joao123", "temporary": false } ], "realmRoles": [ "enfermeiro" ] },
+    { "username": "rita", "enabled": true, "email": "rita@lab.test", "firstName": "Rita", "lastName": "Recepcao", "emailVerified": true,
+      "credentials": [ { "type": "password", "value": "rita123", "temporary": false } ], "realmRoles": [ "recepcionista" ] },
+    { "username": "carlos", "enabled": true, "email": "carlos@lab.test", "firstName": "Carlos", "lastName": "Admin", "emailVerified": true,
+      "credentials": [ { "type": "password", "value": "carlos123", "temporary": false } ], "realmRoles": [ "admin" ] }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "name": "oauth-lab",
+  "version": "1.0.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "app": "node --env-file=.env src/app.js",
+    "sink": "node src/sink.js"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "express-session": "^1.18.1",
+    "jose": "^5.9.6"
+  }
+}

@@ -1,0 +1,159 @@
+\documentclass[aspectratio=169,12pt]{beamer}
+\usepackage[utf8]{inputenc}
+\usepackage[brazil]{babel}
+\usepackage{graphicx}
+\usepackage{amssymb}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\usetheme{Madrid}
+\usecolortheme{seahorse}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}[frame number] % numera\c{c}\~ao em todos os slides
+
+\title[OAuth2/OIDC: PKCE e RBAC]{Seguran\c{c}a em Fluxos OAuth 2.0 / OpenID Connect}
+\subtitle{PKCE e RBAC em um sistema de prontu\'ario m\'edico}
+\author{Jo\~ao Victor Pereira dos Anjos (202176010)}
+\institute{DCC075 -- Seguran\c{c}a em Sistemas de Computa\c{c}\~ao -- UFJF}
+\date{Dezembro de 2026}
+
+\begin{document}
+
+% 1. Capa
+\begin{frame}[plain]\titlepage\end{frame}
+
+% 2. O QUE FOI FEITO
+\begin{frame}{O que foi feito}
+  \begin{columns}
+  \column{0.52\textwidth}
+  \small
+  Sistema de \textbf{prontu\'ario m\'edico} com 4 recursos
+  (prontu\'ario, consulta, receita, vacina\c{c}\~ao), protegidos por:
+  \begin{itemize}
+    \item Login \textbf{OIDC} -- Authorization Code + \textbf{PKCE}, \texttt{state}, \texttt{nonce};
+    \item \textbf{RBAC} com nega\c{c}\~ao por padr\~ao e checagem de objeto;
+    \item Cada falha isolada por uma vari\'avel \texttt{VULN} (seguro $\times$ vulner\'avel).
+  \end{itemize}
+  \column{0.48\textwidth}
+  \centering
+  \begin{tikzpicture}[box/.style={draw,rounded corners,align=center,minimum height=8mm,font=\scriptsize},>={Stealth[]},node distance=7mm and 12mm]
+    \node[box] (nav) {Navegador\\paciente/equipe};
+    \node[box,right=of nav] (app) {App :3000\\PKCE+RBAC};
+    \node[box,below=of app] (kc) {Keycloak :8080};
+    \node[box,below=of nav] (sink) {Atacante :4000};
+    \draw[<->] (nav) -- (app);
+    \draw[<->] (app) -- node[right,font=\tiny]{OIDC} (kc);
+    \draw[->,dashed] (nav) -- node[left,font=\tiny]{vaza} (sink);
+  \end{tikzpicture}
+  \par\scriptsize Node.js + Keycloak (Docker); \textit{realm} reprodut\'ivel por JSON.
+  \end{columns}
+\end{frame}
+
+% 4. Como testei
+\begin{frame}{Como testei}
+  \begin{itemize}
+    \item Para cada falha: rodo o cliente \textbf{seguro} e \textbf{vulner\'avel} (\texttt{VULN=...}),
+      mudando s\'o aquele controle.
+    \item Registro o observ\'avel: \textbf{status HTTP}, decis\~ao do provedor ou \textbf{dado
+      capturado pelo atacante}.
+    \item Capturo o tr\'afego real com \textbf{Wireshark/tshark} e inspeciono com Burp.
+    \item Matriz RBAC gerada \textbf{automaticamente}: login completo de cada papel $\times$ todos
+      os endpoints.
+  \end{itemize}
+\end{frame}
+
+% 5. O QUE ENCONTREI #1 -- token em claro
+\begin{frame}{O que encontrei (1): tokens trafegam em claro}
+  \centering
+  \includegraphics[height=0.62\textheight]{../oauth-lab/evidencias/img/04-wireshark-follow-stream.png}
+  \par\footnotesize Wireshark na troca do \texttt{code}: \texttt{client\_secret},
+  \texttt{code\_verifier} e os \textit{tokens} vis\'iveis. Token em URL/\textit{Referer} vaza
+  para o atacante (:4000).
+\end{frame}
+
+% 6. O QUE ENCONTREI #2 -- IDOR
+\begin{frame}{O que encontrei (2): IDOR em dados cl\'inicos}
+  \centering
+  \includegraphics[height=0.60\textheight]{../oauth-lab/evidencias/img/02-idor-prontuario.png}
+  \par\footnotesize Logada como \texttt{ana}, \texttt{GET /api/prontuarios/bruno}
+  $\rightarrow$ \textbf{200} e vaza o prontu\'ario de \textbf{outro} paciente. Papel certo,
+  objeto errado.
+\end{frame}
+
+% 7. RBAC -- resultado real
+\begin{frame}{O que encontrei (3): RBAC segura (matriz real)}
+  \centering
+  \scriptsize
+  \begin{tabular}{l|ccccc}
+    \textbf{Endpoint} & anon & pac. & m\'edico & enf. & admin \\\hline
+    \texttt{GET /consultas} & 401 & 200 & 200 & 200 & 200 \\
+    \texttt{GET /prontuarios/:id} & 401 & 200$^{*}$ & 200 & 200 & 200 \\
+    \texttt{GET /receitas/:id} & 401 & 200$^{*}$ & 200 & 403 & 200 \\
+    \texttt{POST /receitas} & 401 & 403 & 201 & 403 & 403 \\
+    \texttt{POST /vacinacao} & 401 & 403 & 201 & 201 & 403 \\
+    \texttt{GET /admin/usuarios} & 401 & 403 & 403 & 403 & 200 \\
+  \end{tabular}
+  \vfill
+  \footnotesize Nega\c{c}\~ao por padr\~ao no servidor. $^{*}$ paciente apenas sobre o pr\'oprio
+  \texttt{id} --- o que falha no IDOR acima.
+\end{frame}
+
+% 8. O QUE E COMO CORRIGIR
+\begin{frame}{Como corrigir: cada falha $\rightarrow$ a corre\c{c}\~ao}
+  \scriptsize
+  \begin{tabular}{p{2cm}|p{4cm}|p{4cm}}
+    \textbf{Falha} & \textbf{Ataque} & \textbf{Corre\c{c}\~ao} \\\hline
+    state ausente & login CSRF: resposta aceita sem correla\c{c}\~ao & state \'unico por transa\c{c}\~ao $\to$ 400 \\\hline
+    redirect permissivo & c\'odigo enviado ao atacante & URI exata + PKCE \\\hline
+    vazamento de token & token na URL vaza pelo \textit{Referer} & token s\'o na sess\~ao, URL limpa, no-referrer \\\hline
+    escopos excessivos & \texttt{offline\_access} amplia permiss\~oes & apenas escopos m\'inimos \\\hline
+    IDOR (objeto) & paciente l\^e prontu\'ario de outro & checagem do \texttt{id} do dono $\to$ 403 \\
+  \end{tabular}
+  \vfill
+  \footnotesize Cada corre\c{c}\~ao foi reativada e re-testada no mesmo cen\'ario.
+\end{frame}
+
+% 9. Ambiente real
+\begin{frame}{Ambiente real: ChatGPT (OpenAI) + Google}
+  \scriptsize\textbf{Alvo/escopo:} servi\c{c}os reais em produ\c{c}\~ao (com VRP); observa\c{c}\~ao passiva do request de autoriza\c{c}\~ao, sem credenciais nem sondagem.
+  \begin{columns}
+  \column{0.48\textwidth}
+  \footnotesize
+  ``Entrar com o Google'' do \textbf{ChatGPT}:
+  \begin{itemize}\footnotesize
+    \item \texttt{state} + \texttt{nonce} $\checkmark$
+    \item escopos m\'inimos + \texttt{redirect\_uri} exata/https $\checkmark$
+    \item PKCE (\texttt{code\_challenge}) \textbf{$\times$} nesta etapa
+  \end{itemize}
+  \textbf{Google:} cliente/redirect inv\'alido $\to$ \texttt{invalid\_client}; reuso de \texttt{code} $\to$ \texttt{invalid\_grant}.
+  \column{0.52\textwidth}
+  \centering
+  \includegraphics[width=\linewidth]{../oauth-lab/evidencias/img/12-chatgpt-params.png}
+  \end{columns}
+  \vfill
+  \footnotesize\textbf{Li\c{c}\~ao:} provedor imp\~oe URI/c\'odigo \'unico; usar \texttt{state}/\texttt{nonce}/PKCE e escopos \'e do \textbf{cliente}.
+\end{frame}
+
+% 10. Conclusao
+\begin{frame}{Conclus\~ao}
+  \begin{itemize}
+    \item \textbf{Constru\'i, ataquei e corrigi}: 5 falhas, cada uma com evid\^encia e corre\c{c}\~ao.
+    \item O IDOR mostra que \textbf{papel certo n\~ao basta} --- sem checar o objeto, um paciente
+      l\^e o prontu\'ario de outro.
+    \item Falha de configura\c{c}\~ao do \textbf{cliente} $\neq$ vulnerabilidade do provedor.
+  \end{itemize}
+\end{frame}
+
+% Referencias (obrigatorio: slide final com as referencias externas)
+\begin{frame}{Refer\^encias}
+  \small
+  \begin{itemize}
+    \item RFC 6749 --- The OAuth 2.0 Authorization Framework. IETF, 2012.
+    \item RFC 7636 --- Proof Key for Code Exchange (PKCE). IETF, 2015.
+    \item RFC 9700 --- Best Current Practice for OAuth 2.0 Security. IETF, 2025.
+    \item OpenID Connect Core 1.0. OpenID Foundation, 2014.
+    \item OWASP Cheat Sheets --- OAuth 2.0 e Authorization. 2024.
+    \item Keycloak --- Securing applications with OpenID Connect. Red Hat, 2024.
+  \end{itemize}
+\end{frame}
+
+\end{document}

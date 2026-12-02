@@ -1,0 +1,16 @@
+Matriz RBAC — sistema medico. Saida real do fluxo Authorization Code + PKCE contra
+Keycloak (realm lab), login headless de cada papel. Gerada em 2026-12-01.
+Codigos HTTP: 401=sem sessao, 403=sem permissao, 200/201=autorizado.
+
+endpoint                      anon   ana   med   enf   rec   adm
+                                   (pac) marta  joao  rita carlos
+GET /api/consultas             401   200   200   200   200   200
+GET /api/prontuarios/ana       401   200   200   200   403   200
+GET /api/receitas/ana          401   200   200   403   403   200
+POST /api/receitas             401   403   201   403   403   403
+POST /api/vacinacao            401   403   201   201   403   403
+GET /api/admin/usuarios        401   403   403   403   403   200
+
+IDOR (autorizacao em nivel de objeto) — ana (paciente) acessando dados de bruno:
+  modo seguro:   GET /api/prontuarios/bruno -> 403
+  VULN=idor:     GET /api/prontuarios/bruno -> 200  (vaza: nome, tipo sanguineo, historico)

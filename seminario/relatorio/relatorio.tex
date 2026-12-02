@@ -1,0 +1,368 @@
+\documentclass[12pt]{article}
+
+\usepackage{sbc-template}
+\usepackage{graphicx,url}
+\usepackage[utf8]{inputenc}
+\usepackage[brazil]{babel}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+
+\sloppy
+
+\title{Seguran\c{c}a em OAuth 2.0 e OpenID Connect com PKCE e RBAC\\ em um Sistema de Prontu\'ario M\'edico}
+
+\author{Jo\~ao Victor Pereira dos Anjos\inst{1}}
+
+\address{Departamento de Ci\^encia da Computa\c{c}\~ao\\
+  Universidade Federal de Juiz de Fora (UFJF) -- Juiz de Fora, MG, Brasil
+  \email{202176010 -- pereira.joao@estudante.ufjf.br}
+}
+
+\begin{document}
+
+\maketitle
+
+\begin{resumo}
+Este trabalho implementa um sistema de prontu\'ario m\'edico cujos recursos (prontu\'ario,
+consulta, receita e vacina\c{c}\~ao) s\~ao protegidos por autentica\c{c}\~ao OpenID Connect
+com Authorization Code Flow e PKCE e por controle de acesso baseado em pap\'eis (RBAC),
+tendo o Keycloak como provedor de identidade local. Em ambiente controlado, comparam-se
+configura\c{c}\~oes vulner\'aveis e corrigidas para cinco falhas: aus\^encia de
+\textit{state}, \textit{redirect\_uri} permissivo, vazamento de token, escopos excessivos e
+quebra de autoriza\c{c}\~ao em n\'ivel de objeto (IDOR), em que um paciente acessa dados de
+outro. Para cada caso, demonstra-se o impacto e a respectiva corre\c{c}\~ao. A
+avalia\c{c}\~ao \'e complementada com a observa\c{c}\~ao de um provedor real (Google),
+restrita ao cliente do pr\'oprio grupo. Os resultados mostram que \textit{state}, PKCE,
+lista exata de \textit{redirect\_uri} e RBAC com nega\c{c}\~ao por padr\~ao e
+verifica\c{c}\~ao de objeto reduzem os riscos de CSRF, intercepta\c{c}\~ao de c\'odigo e
+acesso indevido a dados cl\'inicos.
+\end{resumo}
+
+\begin{abstract}
+This work implements a web client that authenticates users via OpenID Connect using the
+Authorization Code Flow with PKCE and protects endpoints by roles (RBAC), with Keycloak
+as a local identity provider. The protected resources are those of a medical record system
+(record, appointment, prescription and vaccination). In a controlled environment, vulnerable
+and fixed configurations are compared for five flaws: missing \textit{state}, permissive
+\textit{redirect\_uri}, token leakage, excessive scopes and broken object-level authorization
+(IDOR), where a patient accesses another patient's data. For each case, the impact and its
+correction are demonstrated. The evaluation is complemented by observing a real provider
+(Google), restricted to the group's own client. Results show that \textit{state}, PKCE, an
+exact \textit{redirect\_uri} allowlist and deny-by-default RBAC with object checks reduce the
+risks of CSRF, code interception and improper access to clinical data.
+\end{abstract}
+
+\section{Introdu\c{c}\~ao}
+
+Protocolos de delega\c{c}\~ao e identidade federada como OAuth 2.0~\cite{rfc6749} e
+OpenID Connect (OIDC)~\cite{oidccore} s\~ao a base do login em aplica\c{c}\~oes web
+modernas. Sua seguran\c{c}a, por\'em, depende de uma configura\c{c}\~ao correta do
+cliente: pequenas omiss\~oes, como n\~ao validar o par\^ametro \textit{state} ou aceitar
+uma \textit{redirect\_uri} arbitr\'aria, abrem caminho para ataques de CSRF e roubo de
+credenciais~\cite{rfc9700}. Autenticar, al\'em disso, n\~ao \'e autorizar: o servidor
+ainda precisa decidir, a cada requisi\c{c}\~ao, o que cada identidade pode acessar.
+
+Este trabalho tem como objetivo implementar um sistema de prontu\'ario m\'edico com cliente
+OIDC seguro, Authorization Code Flow e PKCE~\cite{rfc7636} e controle de acesso baseado em
+pap\'eis (RBAC), e demonstrar, de forma controlada, cinco falhas comuns e suas
+corre\c{c}\~oes. O dom\'inio m\'edico torna concretos os riscos de autoriza\c{c}\~ao: o
+acesso indevido exp\~oe dados cl\'inicos sens\'iveis. A pergunta de pesquisa \'e:
+\textit{como controles do cliente OAuth/OIDC e a autoriza\c{c}\~ao RBAC reduzem riscos de
+CSRF, intercepta\c{c}\~ao de c\'odigo e acesso indevido a recursos?} As contribui\c{c}\~oes
+s\~ao: (i) um laborat\'orio reprodut\'ivel com provedor Keycloak e cliente modular em
+Node.js; (ii) a demonstra\c{c}\~ao comparativa de cinco falhas, incluindo quebra de
+autoriza\c{c}\~ao em n\'ivel de objeto; e (iii) a observa\c{c}\~ao \'etica de um provedor
+real.
+
+\section{Fundamenta\c{c}\~ao}
+
+\textbf{OAuth 2.0 e OIDC.} OAuth 2.0 define como um cliente obt\'em um \textit{access
+token} para acessar recursos em nome do usu\'ario, com escopos que delimitam
+permiss\~oes; ele n\~ao define, por si s\'o, a autentica\c{c}\~ao do usu\'ario. O OIDC
+acrescenta identidade por meio do \textit{ID Token}, um JWT cujas \textit{claims}
+descrevem o usu\'ario e a autentica\c{c}\~ao. Um \textit{access token} n\~ao deve ser
+tratado como prova de identidade~\cite{oidccore}.
+
+\textbf{Authorization Code + PKCE.} No fluxo de c\'odigo, o provedor devolve um c\'odigo
+de autoriza\c{c}\~ao \`a \textit{redirect\_uri} registrada; o cliente o troca, no
+servidor, por tokens. O PKCE acrescenta um segredo por transa\c{c}\~ao: o cliente gera um
+\textit{code\_verifier} aleat\'orio e envia o \textit{code\_challenge} =
+BASE64URL(SHA256(\textit{verifier})). Um atacante que intercepte apenas o c\'odigo n\~ao
+consegue troc\'a-lo sem o \textit{verifier}~\cite{rfc7636}.
+
+\textbf{Controles contra fraudes de sess\~ao.} O \textit{state} correlaciona a resposta
+do provedor com a requisi\c{c}\~ao do cliente e ajuda a prevenir CSRF; o \textit{nonce}
+vincula o \textit{ID Token} \`a autentica\c{c}\~ao, protegendo contra \textit{replay}.
+S\~ao controles distintos e complementares ao PKCE~\cite{rfc9700}. Tokens e c\'odigos
+n\~ao devem trafegar por URLs, cabe\c{c}alhos \textit{Referer}, \textit{logs} ou recursos
+de terceiros~\cite{owaspoauth}.
+
+\textbf{RBAC e autoriza\c{c}\~ao em n\'ivel de objeto.} A autoriza\c{c}\~ao deve ser
+verificada no servidor em cada opera\c{c}\~ao, negando por padr\~ao: retorna-se 401 para
+sess\~ao ausente e 403 para usu\'ario autenticado sem permiss\~ao~\cite{owaspauthz}. Al\'em
+da autoriza\c{c}\~ao vertical (por papel), \'e preciso verificar a horizontal, por objeto:
+testar os identificadores de recurso para impedir que um usu\'ario acesse dados de outro.
+A aus\^encia dessa checagem \'e a falha conhecida como IDOR, cr\'itica em dados cl\'inicos.
+
+\section{Trabalhos relacionados e modelo de amea\c{c}as}
+
+As boas pr\'aticas de seguran\c{c}a para OAuth 2.0 est\~ao consolidadas na RFC
+9700~\cite{rfc9700}, que recomenda o uso de PKCE tamb\'em por clientes confidenciais,
+a correspond\^encia exata de \textit{redirect\_uri} e a prote\c{c}\~ao contra
+\textit{downgrade} do PKCE. As fichas da OWASP para OAuth~\cite{owaspoauth} e
+autoriza\c{c}\~ao~\cite{owaspauthz} sintetizam, de forma aplicada, os mesmos controles e a
+recomenda\c{c}\~ao de nega\c{c}\~ao por padr\~ao. Este trabalho n\~ao prop\~oe um novo
+protocolo, mas reproduz, de forma controlada e did\'atica, falhas descritas nessas fontes
+e suas corre\c{c}\~oes.
+
+O modelo de amea\c{c}as considerado abrange um atacante de rede que observa ou induz
+requisi\c{c}\~oes no navegador da v\'itima (CSRF, intercepta\c{c}\~ao de c\'odigo) e um
+atacante que recebe dados vazados pelo pr\'oprio cliente (token em URL ou \textit{log}).
+Sup\~oe-se que o provedor de identidade \'e confi\'avel e corretamente implementado; o foco
+est\'a nas decis\~oes de configura\c{c}\~ao do cliente, que s\~ao, na pr\'atica, a origem
+mais comum das falhas. Est\~ao fora do escopo ataques \`a infraestrutura do provedor,
+engenharia social e comprometimento do dispositivo do usu\'ario.
+
+\section{Metodologia de avalia\c{c}\~ao}
+
+Cada cen\'ario foi avaliado comparando duas execu\c{c}\~oes do mesmo cliente: uma com a
+falha ativa (vari\'avel \texttt{VULN}) e outra no modo seguro, mantendo os demais controles
+inalterados. Para cada execu\c{c}\~ao registrou-se a hip\'otese, a entrada relevante
+(sanitizada), o resultado observ\'avel (c\'odigo de status HTTP, decis\~ao do provedor ou
+dado capturado pelo atacante) e a conclus\~ao. As evid\^encias foram coletadas no tr\'afego
+local e nos \textit{logs} da aplica\c{c}\~ao e do servi\c{c}o atacante, com valores
+sens\'iveis (tokens, c\'odigos, identificadores) mascarados. A matriz RBAC foi obtida
+automaticamente, executando o fluxo completo de login para cada identidade e consultando
+todos os endpoints, o que garante a reprodutibilidade do resultado a partir de um
+\textit{checkout} limpo.
+
+\section{Ambiente e implementa\c{c}\~ao}
+
+A Figura~\ref{fig:arq} apresenta a arquitetura do laborat\'orio. Um cliente web em
+Node.js/Express (porta 3000) delega a autentica\c{c}\~ao ao Keycloak 26 (porta 8080),
+configurado com o \textit{realm} \texttt{lab}, um cliente confidencial com PKCE S256
+obrigat\'orio, os pap\'eis \texttt{paciente}, \texttt{medico}, \texttt{enfermeiro},
+\texttt{recepcionista} e \texttt{admin}, e usu\'arios de teste para cada papel (entre eles
+as pacientes \texttt{ana} e \texttt{bruno})~\cite{keycloak}. Um terceiro servi\c{c}o
+(porta 4000) simula o atacante, registrando o que recebe. O \textit{realm} \'e importado de
+um arquivo JSON, o que torna o ambiente reprodut\'ivel a partir de um \textit{checkout}
+limpo.
+
+A aplica\c{c}\~ao \'e modular: \texttt{oidc.js} isola o fluxo Authorization Code + PKCE;
+\texttt{rbac.js} concentra a autentica\c{c}\~ao e a autoriza\c{c}\~ao (vertical e de
+objeto); e cada recurso cl\'inico -- prontu\'ario, consulta, receita e vacina\c{c}\~ao --
+\'e um \textit{router} pr\'oprio, que declara explicitamente quais pap\'eis podem acess\'a-lo.
+Essa separa\c{c}\~ao torna a pol\'itica de acesso leg\'ivel e cada controle de seguran\c{c}a
+test\'avel de forma isolada.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[node distance=14mm and 20mm,
+  box/.style={draw,rounded corners,align=center,minimum height=9mm,font=\small},
+  >={Stealth[]}]
+  \node[box] (nav) {Navegador\\(paciente/\\equipe cl\'inica)};
+  \node[box,right=of nav] (app) {App Express\\:3000\\PKCE, state,\\nonce, RBAC};
+  \node[box,right=of app] (kc) {Keycloak\\:8080\\realm \texttt{lab}};
+  \node[box,below=of app] (sink) {Atacante\\:4000};
+  \draw[<->] (nav) -- (app);
+  \draw[<->] (app) -- node[above,font=\scriptsize]{OIDC} (kc);
+  \draw[->,dashed] (nav) -- node[right,font=\scriptsize]{vazamento} (sink);
+\end{tikzpicture}
+\caption{Arquitetura do laborat\'orio: cliente, provedor de identidade e atacante.}
+\label{fig:arq}
+\end{figure}
+
+O cliente usa somente a biblioteca \texttt{jose} para validar a assinatura do
+\textit{ID Token}; as demais etapas (PKCE, \textit{state}, \textit{nonce}, troca do
+c\'odigo) s\~ao implementadas explicitamente, o que torna did\'atico ligar ou desligar
+cada controle. Uma vari\'avel de ambiente \texttt{VULN} ativa, de forma isolada, cada
+falha. No modo seguro, o callback valida \textit{state} e \textit{nonce} antes de criar a
+sess\~ao, a troca do c\'odigo exige o \textit{code\_verifier}, a \textit{redirect\_uri}
+\'e fixa, o token permanece apenas na sess\~ao do servidor e os escopos s\~ao m\'inimos.
+O RBAC \'e um \textit{middleware} que, em cada rota, verifica a sess\~ao, o papel e, quando
+o recurso \'e de um paciente, se o identificador solicitado pertence ao usu\'ario, negando
+por padr\~ao.
+
+\section{Experimentos e resultados}
+
+A Tabela~\ref{tab:cenarios} resume os cinco cen\'arios de falha, o ataque demonstrado e a
+corre\c{c}\~ao aplicada. Cada falha foi reproduzida isoladamente, mantendo os demais
+controles ativos.
+
+\begin{table}[ht]
+\centering
+\caption{Falhas demonstradas, impacto e corre\c{c}\~ao.}
+\label{tab:cenarios}
+\small
+\begin{tabular}{|p{2.2cm}|p{4.6cm}|p{4.6cm}|}
+\hline
+\textbf{Falha} & \textbf{Ataque} & \textbf{Corre\c{c}\~ao} \\ \hline
+\textit{state} ausente & Resposta do provedor \'e aceita sem correla\c{c}\~ao com a
+sess\~ao, permitindo login CSRF & \textit{state} aleat\'orio por transa\c{c}\~ao, uso
+\'unico; callback rejeita com 400 \\ \hline
+\textit{redirect\_uri} permissivo & Com curinga no provedor, o c\'odigo \'e enviado para
+o atacante (:4000) & Lista exata no cliente e no provedor; PKCE impede a troca \\ \hline
+Vazamento de token & Token na URL vaza pelo \textit{Referer} para o atacante e \'e
+reutiliz\'avel & Token s\'o na sess\~ao, URL limpa, \textit{Referrer-Policy: no-referrer},
+\textit{log} mascarado \\ \hline
+Escopos excessivos & Solicita\c{c}\~ao de \texttt{offline\_access} amplia permiss\~oes e
+validade do token & Apenas \texttt{openid profile email} \\ \hline
+IDOR (n\'ivel de objeto) & Paciente autenticado acessa o prontu\'ario de outro paciente
+(\texttt{GET /api/prontuarios/bruno}) e recebe os dados cl\'inicos & Verifica\c{c}\~ao de
+objeto: o paciente s\'o acessa o pr\'oprio \texttt{id}; demais recebem 403 \\ \hline
+\end{tabular}
+\end{table}
+
+\textbf{Evid\^encias de tr\'afego.} A Figura~\ref{fig:wireshark} mostra a troca do c\'odigo
+por tokens capturada no Wireshark: como o laborat\'orio opera em HTTP local, o
+\textit{client\_secret}, o \textit{code\_verifier} e os pr\'oprios \textit{access}/\textit{id
+tokens} trafegam em claro, o que torna concreto o risco de intercepta\c{c}\~ao e refor\c{c}a
+que, fora do laborat\'orio, esse tr\'afego exige TLS e que o token nunca deve sair da
+sess\~ao do servidor. A Figura~\ref{fig:idor} registra o cen\'ario IDOR: autenticada como
+\texttt{ana}, a requisi\c{c}\~ao \texttt{GET /api/prontuarios/bruno} retorna, com a falha
+ativa, os dados cl\'inicos de outro paciente.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.92\textwidth]{../oauth-lab/evidencias/img/04-wireshark-follow-stream.png}
+\caption{Troca do c\'odigo por tokens capturada no Wireshark (HTTP local): segredo,
+\textit{code\_verifier} e tokens trafegam em claro.}
+\label{fig:wireshark}
+\end{figure}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.78\textwidth]{../oauth-lab/evidencias/img/02-idor-prontuario.png}
+\caption{IDOR: logada como \texttt{ana}, o acesso a \texttt{/api/prontuarios/bruno} vaza o
+prontu\'ario de outro paciente quando falta a verifica\c{c}\~ao de objeto.}
+\label{fig:idor}
+\end{figure}
+
+\textbf{RBAC.} A Tabela~\ref{tab:rbac} apresenta o resultado real do controle de acesso,
+obtido executando o fluxo completo (Authorization Code + PKCE) para cada papel e
+consultando os \textit{endpoints} dos recursos cl\'inicos. A matriz confirma a
+nega\c{c}\~ao por padr\~ao: o an\^onimo recebe 401 em tudo; a paciente acessa os pr\'oprios
+dados e as consultas, mas n\~ao emite receita nem administra; o m\'edico tem acesso
+cl\'inico amplo, mas n\~ao \`a administra\c{c}\~ao; e o \texttt{admin} s\'o \`a rota
+administrativa. A autoriza\c{c}\~ao de objeto \'e verificada \`a parte: no modo seguro, a
+paciente \texttt{ana} recebe 403 ao solicitar o prontu\'ario de \texttt{bruno}; com a falha
+IDOR ativa, recebe 200 e os dados vazam.
+
+\begin{table}[ht]
+\centering
+\caption{Matriz de acesso RBAC por papel (c\'odigos de status HTTP).}
+\label{tab:rbac}
+\scriptsize
+\begin{tabular}{|l|c|c|c|c|c|}
+\hline
+\textbf{Endpoint} & an\^onimo & paciente & m\'edico & enferm. & admin \\ \hline
+\texttt{GET /api/consultas} & 401 & 200 & 200 & 200 & 200 \\ \hline
+\texttt{GET /api/prontuarios/:id} & 401 & 200$^{*}$ & 200 & 200 & 200 \\ \hline
+\texttt{GET /api/receitas/:id} & 401 & 200$^{*}$ & 200 & 403 & 200 \\ \hline
+\texttt{POST /api/receitas} & 401 & 403 & 201 & 403 & 403 \\ \hline
+\texttt{POST /api/vacinacao} & 401 & 403 & 201 & 201 & 403 \\ \hline
+\texttt{GET /api/admin/usuarios} & 401 & 403 & 403 & 403 & 200 \\ \hline
+\end{tabular}
+\\[2pt]
+{\scriptsize $^{*}$ paciente apenas sobre o pr\'oprio identificador (ver cen\'ario IDOR).}
+\end{table}
+
+\textbf{Ambiente real: alvo e escopo.} Al\'em do laborat\'orio, avaliaram-se ambientes reais
+em produ\c{c}\~ao que usam este m\'etodo: um \textbf{cliente de terceiro} --- o ChatGPT, da
+OpenAI, que \emph{n\~ao} foi desenvolvido pelo grupo --- e o \textbf{Google} como provedor
+OIDC. A escolha se justifica por serem alvos leg\'itimos e \emph{autorizados} (tanto a OpenAI
+quanto o Google mant\^em programas de recompensa de vulnerabilidades, VRP) e por permitirem
+teste com contas do pr\'oprio grupo. O escopo restringiu-se \`a \emph{observa\c{c}\~ao
+passiva}: o documento de \textit{discovery} do provedor, os par\^ametros da requisi\c{c}\~ao
+de autoriza\c{c}\~ao que cada cliente gera (\texttt{client\_id}, \texttt{redirect\_uri},
+\texttt{scope}, \textit{state}, \textit{nonce}, \texttt{code\_challenge}) e as respostas de
+valida\c{c}\~ao do provedor. N\~ao se submeteram credenciais no cliente de terceiro, n\~ao se
+fez \textit{fuzzing} nem sondagem da infraestrutura, e n\~ao se acessou dados de terceiros.
+
+Observou-se que o Google publica suporte a PKCE com \texttt{S256}
+(\texttt{code\_challenge\_methods\_supported}), um cat\'alogo m\'inimo de escopos
+(\texttt{openid}, \texttt{email}, \texttt{profile}) e \texttt{response\_type=code}, e que
+valida a requisi\c{c}\~ao no servidor: um \texttt{client\_id} ou \textit{redirect\_uri} n\~ao
+registrado \'e rejeitado \emph{antes} do login (\texttt{invalid\_client} /
+\texttt{redirect\_uri\_mismatch}) e o reuso do mesmo c\'odigo retorna \texttt{invalid\_grant}.
+Em contraste, a URL de autoriza\c{c}\~ao gerada pelo cliente do grupo \emph{n\~ao} inclui
+\texttt{code\_challenge}, \textit{state} nem \textit{nonce}, e solicita
+\texttt{access\_type=offline}. Ou seja, a prote\c{c}\~ao \'e oferecida pelo provedor, mas
+depende de o cliente us\'a-la --- exatamente as falhas de configura\c{c}\~ao reproduzidas no
+laborat\'orio. Confirma-se a separa\c{c}\~ao de responsabilidades: \textit{redirect\_uri},
+c\'odigo de uso \'unico e disponibilidade do PKCE cabem ao provedor; j\'a o uso efetivo de
+\textit{state}, \textit{nonce}, PKCE e escopos m\'inimos depende do cliente. A
+Figura~\ref{fig:google} registra as duas observa\c{c}\~oes reais: \`a esquerda, o
+\textit{discovery} do Google (com \texttt{code\_challenge\_methods\_supported} incluindo
+\texttt{S256}); \`a direita, a rejei\c{c}\~ao de um cliente n\~ao registrado
+(\texttt{Error 401: invalid\_client}) antes de qualquer login.
+
+\begin{figure}[ht]
+\centering
+\begin{minipage}[c]{0.57\textwidth}
+  \centering
+  \includegraphics[width=\linewidth]{../oauth-lab/evidencias/img/09-google-discovery.png}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.40\textwidth}
+  \centering
+  \includegraphics[width=\linewidth]{../oauth-lab/evidencias/img/08-google-enforcement.png}
+\end{minipage}
+\caption{Ambiente real (Google). Esquerda: \textit{discovery} do provedor, anunciando PKCE
+\texttt{S256} e escopos m\'inimos. Direita: valida\c{c}\~ao no servidor rejeitando um
+\texttt{client\_id} n\~ao registrado (\texttt{invalid\_client}) antes do login.}
+\label{fig:google}
+\end{figure}
+
+\textbf{Cliente real de terceiro (ChatGPT/OpenAI).} Observou-se, no navegador, o in\'icio do
+login \textit{Entrar com o Google} do ChatGPT --- um servi\c{c}o em produ\c{c}\~ao que o grupo
+n\~ao desenvolveu. A requisi\c{c}\~ao de autoriza\c{c}\~ao que o pr\'oprio site gera
+(Figura~\ref{fig:chatgpt}) carrega \textit{state} e \textit{nonce},
+\texttt{response\_type=code}, \textit{redirect\_uri} exata em HTTPS no dom\'inio
+\texttt{auth.openai.com} e escopos m\'inimos (\texttt{openid profile email}); n\~ao inclui,
+por\'em, \texttt{code\_challenge} (PKCE) nesta etapa. Um servi\c{c}o real de grande porte
+aplica, portanto, os mesmos controles reproduzidos no laborat\'orio; a aus\^encia de PKCE
+sugere troca do c\'odigo em um \textit{backend} confidencial, op\c{c}\~ao que a
+RFC~9700~\cite{rfc9700} hoje desaconselha mesmo para clientes confidenciais.
+
+\begin{figure}[ht]
+\centering
+\begin{minipage}[c]{0.44\textwidth}
+  \centering
+  \includegraphics[width=\linewidth]{../oauth-lab/evidencias/img/11-google-authorize.png}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.54\textwidth}
+  \centering
+  \includegraphics[width=\linewidth]{../oauth-lab/evidencias/img/12-chatgpt-params.png}
+\end{minipage}
+\caption{Cliente real de terceiro. Esquerda: tela real do Google para o login do ChatGPT
+(OpenAI), capturada no navegador. Direita: par\^ametros da requisi\c{c}\~ao de
+autoriza\c{c}\~ao gerada pelo site --- \textit{state}, \textit{nonce}, escopos m\'inimos e
+\textit{redirect\_uri} exata presentes; \texttt{code\_challenge} ausente.}
+\label{fig:chatgpt}
+\end{figure}
+
+\section{Discuss\~ao e conclus\~ao}
+
+Os experimentos confirmam que os controles do cliente -- \textit{state} validado, PKCE
+S256, lista exata de \textit{redirect\_uri}, token fora de URLs e escopos m\'inimos -- e o
+RBAC com nega\c{c}\~ao por padr\~ao e verifica\c{c}\~ao de objeto s\~ao eficazes contra
+CSRF, intercepta\c{c}\~ao de c\'odigo e acesso indevido. O cen\'ario IDOR evidencia que a
+autoriza\c{c}\~ao vertical (por papel) n\~ao basta: sem a checagem horizontal, uma paciente
+leg\'itima l\^e o prontu\'ario de outra, o que, em dados cl\'inicos, representa viola\c{c}\~ao
+de privacidade. A observa\c{c}\~ao do provedor real refor\c{c}a que parte das
+prote\c{c}\~oes (URI, PKCE, c\'odigo de uso \'unico) \'e imposta pelo provedor, enquanto
+\textit{state}, escopos e autoriza\c{c}\~ao de recursos dependem do cliente.
+
+Como limita\c{c}\~oes, o laborat\'orio assume um login por vez e usa dados fict\'icios; a
+avalia\c{c}\~ao do provedor real restringiu-se, por \'etica, ao cliente do grupo, sem
+sondagem de terceiros. Como trabalho futuro, prop\~oe-se persistir os recursos em banco com
+pol\'iticas de acesso por registro e avaliar o padr\~ao \textit{backend-for-frontend}.
+Observa-se,
+por fim, que um \textit{client secret} chegou a ser versionado em um exerc\'icio anterior
+do reposit\'orio, o que ilustra, na pr\'atica, a import\^ancia de manter segredos fora do
+controle de vers\~ao.
+
+\bibliographystyle{sbc}
+\bibliography{refs}
+
+\end{document}
